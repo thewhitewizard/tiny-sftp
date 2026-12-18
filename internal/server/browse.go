@@ -43,10 +43,6 @@ func (b browseFS) Fileread(r *sftp.Request) (io.ReaderAt, error) {
 	return readHandle{file}, nil
 }
 
-func (browseFS) Filewrite(*sftp.Request) (io.WriterAt, error) {
-	return nil, sftp.ErrSSHFxPermissionDenied
-}
-
 func (browseFS) Filecmd(*sftp.Request) error { return sftp.ErrSSHFxPermissionDenied }
 
 func (b browseFS) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
@@ -89,6 +85,9 @@ func (b browseFS) lookup(clientPath, method string) (sftp.ListerAt, error) {
 	}
 	list := make(fileList, 0, len(entries))
 	for _, entry := range entries {
+		if isUploadName(entry.Name()) {
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return nil, browseError(err)
@@ -102,6 +101,11 @@ func (b browseFS) openParent(clientPath string) (*os.Root, string, error) {
 	name := strings.TrimPrefix(path.Clean("/"+clientPath), "/")
 	if name == "" {
 		name = "."
+	}
+	for component := range strings.SplitSeq(name, "/") {
+		if isUploadName(component) {
+			return nil, "", sftp.ErrSSHFxPermissionDenied
+		}
 	}
 	if _, err := filepath.Localize(name); err != nil {
 		return nil, "", sftp.ErrSSHFxNoSuchFile
