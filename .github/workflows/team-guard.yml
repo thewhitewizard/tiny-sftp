@@ -1,0 +1,55 @@
+# team-guard : chaque rôle reste dans sa zone, et chaque PR reste sous la limite de taille.
+# Copié dans .github/workflows/team-guard.yml. À rendre OBLIGATOIRE dans la protection de
+# la branche par défaut (Settings > Branches ou Rulesets > Require status checks : team-guard).
+#
+# Pourquoi pull_request_target : le workflow, le script et .orca-team.yml sont pris sur la
+# branche de BASE. Une PR ne peut donc ni modifier le garde-fou, ni élargir ses propres
+# limites. Le code de la PR n'est jamais exécuté : le script ne fait que lire l'historique git.
+# Conséquence : le check ne s'active qu'une fois ce fichier mergé sur la branche par défaut.
+name: team-guard
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  team-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout de la base (script et configuration de confiance)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+
+      - name: Récupération des commits de la PR (sans les exécuter)
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+
+      - name: Qui a posé le label de dérogation ?
+        id: label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          label=$(bash .github/team-guard.sh --print-override-label --config-ref HEAD)
+          actor=$(gh api --paginate "repos/$REPO/issues/$PR/events" \
+            --jq ".[] | select(.event == \"labeled\" and .label.name == \"$label\") | .actor.login" | tail -n1)
+          echo "actor=$actor" >> "$GITHUB_OUTPUT"
+
+      - name: Vérification
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          ACTOR: ${{ steps.label.outputs.actor }}
+        run: |
+          bash .github/team-guard.sh --base "$BASE" --head refs/remotes/pr/head \
+            --branch "$BRANCH" --config-ref "$BASE" --labels "$LABELS" --label-actor "$ACTOR"

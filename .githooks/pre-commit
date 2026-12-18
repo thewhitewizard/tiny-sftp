@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Hook git pre-commit : formate les fichiers indexés (Go, Rust, Vue/TS) et les ré-indexe.
+# Installé dans .githooks/pre-commit, activé par : git config core.hooksPath .githooks
+# Couvre Claude Code ET Codex. Le formatage est aussi vérifié par la commande `check` en CI.
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)" || exit 0
+fmt="$root/.github/format-file.sh"
+[[ -f "$fmt" ]] || exit 0
+cd "$root" || exit 0
+
+files=()
+while IFS= read -r -d '' f; do
+  case "$f" in *.go|*.rs|*.vue|*.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.css|*.scss) files+=("$f") ;; esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+[[ ${#files[@]} -gt 0 ]] || exit 0
+
+# Un fichier en partie indexé serait entièrement ré-indexé après formatage : on le laisse tel quel.
+partial=()
+while IFS= read -r -d '' f; do partial+=("$f"); done < <(git diff --name-only -z -- "${files[@]}")
+todo=()
+for f in "${files[@]}"; do
+  skip=false; for p in "${partial[@]}"; do [[ "$f" == "$p" ]] && skip=true; done
+  [[ "$skip" == true ]] && echo "pre-commit : $f en partie indexé, non formaté." >&2 || todo+=("$f")
+done
+[[ ${#todo[@]} -gt 0 ]] || exit 0
+
+bash "$fmt" "${todo[@]}" || { echo "pre-commit : le formatage a échoué (erreur de syntaxe ?)." >&2; exit 1; }
+git add -- "${todo[@]}"

@@ -1,0 +1,40 @@
+# .orca-team.yml : lu par l'équipe d'agents et par le check CI team-guard.
+# team-guard lit ce fichier sur la branche de BASE : une PR ne peut pas changer ses propres règles.
+# Format volontairement simple : sections, clés à 2 espaces, listes en « - x » ou [x, y].
+
+# Commandes lancées par les workers et le reviewer. Adapte-les à tes scripts.
+commands:
+  setup: go mod download
+  check: bash -c 'test -z "$(gofmt -l .)"' && go vet ./...
+  unit: go test ./...
+  acceptance: go test ./acceptance/...
+  build: go build ./...
+
+lanes:
+  # Seul le worker « tests » écrit ici ; le worker « dev » n'y touche jamais.
+  acceptance:
+    - "acceptance/"
+  # Aucun agent n'y touche (commits Team-Role refusés par team-guard).
+  protected:
+    - ".github/"
+    - ".githooks/"
+    - ".claude/settings.json"
+    - ".orca-team.yml"
+
+limits:
+  count: added          # added = lignes ajoutées ; changed = ajoutées + supprimées
+  max_lines: 400
+  max_files: 0          # 0 = pas de limite sur le nombre de fichiers
+  apply_to: all         # all = toutes les PR ; team = seulement les branches team/*
+  # Fichiers comptés (vide = tous). * correspond à n'importe quoi, / compris.
+  include:
+    - "*.go"
+  ignore:
+    - ".claude/*"
+    - "*go.sum"
+    - "*_gen.go"
+    - "*.pb.go"
+  # Dérogation : ce label, posé par l'un de ces comptes GitHub (jamais celui des bots).
+  override_label: size:approved
+  override_by:
+    - "thewhitewizard"

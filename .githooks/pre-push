@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Hook git pre-push : lance team-guard avant chaque push, pour Claude Code, Codex et toi.
+# Installé dans .githooks/pre-push, activé par : git config core.hooksPath .githooks
+# Se contourne avec `git push --no-verify` : c'est une alerte précoce, le vrai verrou est la CI.
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel)" || exit 0
+guard="$root/.github/team-guard.sh"
+[[ -f "$guard" ]] || exit 0
+
+base="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+[[ -n "$base" ]] || base="origin/main"
+GIT_TERMINAL_PROMPT=0 git fetch -q origin "${base#origin/}" 2>/dev/null || true
+
+# Pousser la branche par défaut elle-même : rien à comparer.
+branch="$(git rev-parse --abbrev-ref HEAD)"
+[[ "origin/$branch" == "$base" ]] && exit 0
+
+# La configuration est lue sur la base, comme en CI. Pas de dérogation en local.
+if ! bash "$guard" --base "$base" --branch "$branch"; then
+  echo >&2
+  echo "team-guard : push refusé. Découpe la PR ou corrige les commits hors zone." >&2
+  exit 1
+fi
