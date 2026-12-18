@@ -5,15 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/pkg/sftp"
 	"github.com/thewhitewizard/tiny-sftp/internal/config"
 	"golang.org/x/crypto/ssh"
 )
 
 func Run(ctx context.Context, cfg *config.Config) error {
+	root, err := os.OpenRoot(cfg.Root)
+	if err != nil {
+		return fmt.Errorf("open root: %w", err)
+	}
+	defer root.Close()
+
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -38,10 +46,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		},
 	}
 	sshConfig.AddHostKey(cfg.HostKey)
-	return serve(ctx, listener, sshConfig)
+	return serve(ctx, listener, sshConfig, browseFS{root})
 }
 
-func serve(ctx context.Context, listener net.Listener, cfg *ssh.ServerConfig) error {
+func serve(ctx context.Context, listener net.Listener, cfg *ssh.ServerConfig, fs browseFS) error {
 	ctx, cancel := context.WithCancel(ctx)
 	stopAccept := context.AfterFunc(ctx, func() { listener.Close() })
 	var clients sync.WaitGroup
@@ -76,12 +84,12 @@ func serve(ctx context.Context, listener net.Listener, cfg *ssh.ServerConfig) er
 			defer conn.Close()
 			stop := context.AfterFunc(ctx, func() { conn.Close() })
 			defer stop()
-			serveConn(conn, cfg)
+			serveConn(conn, cfg, fs)
 		})
 	}
 }
 
-func serveConn(conn net.Conn, cfg *ssh.ServerConfig) {
+func serveConn(conn net.Conn, cfg *ssh.ServerConfig, fs browseFS) {
 	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return
 	}
@@ -93,7 +101,30 @@ func serveConn(conn net.Conn, cfg *ssh.ServerConfig) {
 	var global sync.WaitGroup
 	global.Go(func() { ssh.DiscardRequests(requests) })
 	for channel := range channels {
-		channel.Reject(ssh.Prohibited, "channels are disabled")
+		if channel.ChannelType() != "session" {
+			channel.Reject(ssh.Prohibited, "only session channels are supported")
+			continue
+		}
+		ch, requests, err := channel.Accept()
+		if err == nil {
+			global.Go(func() { serveSession(ch, requests, fs) })
+		}
 	}
 	global.Wait()
+}
+
+func serveSession(ch ssh.Channel, requests <-chan *ssh.Request, fs browseFS) {
+	defer ch.Close()
+	for req := range requests {
+		var subsystem struct{ Name string }
+		if req.Type != "subsystem" || ssh.Unmarshal(req.Payload, &subsystem) != nil || subsystem.Name != "sftp" {
+			req.Reply(false, nil)
+			continue
+		}
+		if req.Reply(true, nil) == nil {
+			go ssh.DiscardRequests(requests)
+			sftp.NewRequestServer(ch, sftp.Handlers{FileGet: fs, FilePut: fs, FileCmd: fs, FileList: fs}).Serve()
+		}
+		return
+	}
 }

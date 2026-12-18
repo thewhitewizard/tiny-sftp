@@ -41,7 +41,9 @@ func TestTransientAcceptErrorAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := make(chan error, 1)
-	go func() { stopped <- serve(ctx, &transientListener{Listener: listener, err: syscall.EMFILE}, cfg) }()
+	go func() {
+		stopped <- serve(ctx, &transientListener{Listener: listener, err: syscall.EMFILE}, cfg, browseFS{})
+	}()
 
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), 5*time.Second)
 	if err != nil {
