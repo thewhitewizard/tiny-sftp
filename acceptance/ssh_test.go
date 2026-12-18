@@ -150,7 +150,8 @@ func TestPublicKeyAuthenticationAndHostKey(t *testing.T) {
 	c.Close()
 }
 
-// Criterion 20: every channel and global request is refused, sftp included in this version.
+// Criterion 20: every channel and global request is refused, except the sftp subsystem
+// (accepted, see sftp_browse_test.go).
 func TestChannelRequestsAreRefused(t *testing.T) {
 	e := newEnv(t)
 	c, err := e.dial(start(t, e, e.dir).addr, "user", e.keyAuth())
@@ -169,7 +170,6 @@ func TestChannelRequestsAreRefused(t *testing.T) {
 	cases := map[string]func() error{
 		"shell":             func() error { return session(func(s *ssh.Session) error { return s.Shell() }) },
 		"exec":              func() error { return session(func(s *ssh.Session) error { return s.Start("ls") }) },
-		"subsystem sftp":    func() error { return session(func(s *ssh.Session) error { return s.RequestSubsystem("sftp") }) },
 		"subsystem other":   func() error { return session(func(s *ssh.Session) error { return s.RequestSubsystem("other") }) },
 		"local forwarding":  func() error { _, err := c.Dial("tcp", target.Addr().String()); return err },
 		"remote forwarding": func() error { _, err := c.Listen("tcp", "127.0.0.1:0"); return err },
