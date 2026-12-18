@@ -56,6 +56,9 @@ func load(data []byte, dir string) (*Config, error) {
 		}
 		*field = *value
 	}
+	if cfg.Listen == "" {
+		return nil, fmt.Errorf("listen must not be empty")
+	}
 	for _, name := range []string{"root", "authorized_keys", "host_key"} {
 		field := fields[name]
 		if *field == "" {
