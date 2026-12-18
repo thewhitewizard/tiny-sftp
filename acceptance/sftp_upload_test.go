@@ -64,6 +64,14 @@ func TestSFTPUploadCreatesNewFile(t *testing.T) {
 			}
 		})
 	}
+	f, err := c.Create("/created.txt") // pkg/sftp's own flags: O_RDWR|O_CREATE|O_TRUNC
+	if err == nil {
+		_, err = f.Write([]byte("create"))
+		err = errors.Join(err, f.Close())
+	}
+	if got, rerr := os.ReadFile(e.path("root/created.txt")); err != nil || string(got) != "create" {
+		t.Errorf("c26 upload with c.Create: %v; disk %q, %v", err, got, rerr)
+	}
 }
 
 // Criterion 27: while an upload is open, the target and its temporary file are invisible to the same
