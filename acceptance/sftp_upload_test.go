@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -33,11 +34,15 @@ func upload(c *sftp.Client, p string, flags int, data []byte) error {
 	return err
 }
 
-// leftovers lists the reserved-name entries on disk in root and its direct sub-folders.
-func leftovers(e *env) []string {
-	top, _ := filepath.Glob(filepath.Join(e.path("root"), reserved+"*"))
-	sub, _ := filepath.Glob(filepath.Join(e.path("root"), "*", reserved+"*"))
-	return append(top, sub...)
+// leftovers lists the reserved-name entries on disk anywhere under root, without following symlinks.
+func leftovers(e *env) (found []string) {
+	filepath.WalkDir(e.path("root"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && strings.HasPrefix(d.Name(), reserved) {
+			found = append(found, p)
+		}
+		return nil
+	})
+	return found
 }
 
 // Criteria 26 (exact bytes, one over 1 MiB), 33 (mode 0644 under umask 022, Unix only) and 40
