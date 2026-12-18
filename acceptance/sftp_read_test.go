@@ -78,8 +78,8 @@ func TestSFTPOpenForReadingStaysInsideRoot(t *testing.T) {
 	}
 }
 
-// Criterion 37, handle-based half (fsetstat on a file open for reading), and a guard that opening
-// for writing or creating stays refused until uploads land: permission error, disk unchanged.
+// Criterion 37, handle-based half (fsetstat on a file open for reading), and criterion 29: opening an
+// existing file for writing or reading-writing is refused. Permission error, disk unchanged.
 func TestSFTPHandleWritesAreRefused(t *testing.T) {
 	e, c := browse(t, func(*env) {})
 	before := snapshot(t, e.dir)
@@ -89,12 +89,11 @@ func TestSFTPHandleWritesAreRefused(t *testing.T) {
 	}
 	defer f.Close()
 	cases := map[string]func() error{
-		"c37 fsetstat mode":     func() error { return f.Chmod(0o777) },
-		"c37 fsetstat owner":    func() error { return f.Chown(0, 0) },
-		"c37 fsetstat size":     func() error { return f.Truncate(0) },
-		"guard open existing":   func() error { _, err := c.OpenFile("/a.txt", os.O_WRONLY); return err },
-		"guard open read-write": func() error { _, err := c.OpenFile("/sub/b.txt", os.O_RDWR); return err },
-		"guard create new":      func() error { _, err := c.OpenFile("/new.txt", os.O_WRONLY|os.O_CREATE|os.O_EXCL); return err },
+		"c37 fsetstat mode":   func() error { return f.Chmod(0o777) },
+		"c37 fsetstat owner":  func() error { return f.Chown(0, 0) },
+		"c37 fsetstat size":   func() error { return f.Truncate(0) },
+		"c29 open existing":   func() error { _, err := c.OpenFile("/a.txt", os.O_WRONLY); return err },
+		"c29 open read-write": func() error { _, err := c.OpenFile("/sub/b.txt", os.O_RDWR); return err },
 	}
 	for name, op := range cases {
 		t.Run(name, func(t *testing.T) {
