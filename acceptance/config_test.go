@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -39,21 +40,24 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// env is a temporary setup: a root folder, an authorized_keys file, a 0600 host key and a config.
+// env is a temporary setup: a root folder, an authorized_keys file holding the client key,
+// a 0600 host key and a config.
 type env struct {
-	dir string
-	cfg map[string]any
+	dir          string
+	cfg          map[string]any
+	client, host ed25519.PrivateKey
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	dir := t.TempDir()
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	der, _ := x509.MarshalPKCS8PrivateKey(priv)
+	pub, client, _ := ed25519.GenerateKey(rand.Reader)
+	_, host, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(host)
 	must(t, os.Mkdir(filepath.Join(dir, "root"), 0o755))
 	must(t, os.WriteFile(filepath.Join(dir, "authorized_keys"), []byte(authLine("", pub)), 0o644))
 	must(t, os.WriteFile(filepath.Join(dir, "host_ed25519"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600))
-	return &env{dir: dir, cfg: map[string]any{
+	return &env{dir: dir, client: client, host: host, cfg: map[string]any{
 		"listen":          "127.0.0.1:0",
 		"root":            filepath.Join(dir, "root"),
 		"authorized_keys": filepath.Join(dir, "authorized_keys"),
@@ -135,11 +139,12 @@ func TestNoConfigFlagIsAnError(t *testing.T) {
 	}
 }
 
-// Criterion 15 (TEMPORARY, PR 1 only: PR 2 deletes this test and replaces it with criterion 2),
-// plus the valid setups of criteria 7, 9 (startup part), 11 and 13.
-func TestValidConfigurationIsOK(t *testing.T) {
+// Criterion 2: a valid configuration serves on `listen` until SIGINT or SIGTERM, then exits 0.
+// Also run on the valid setups of criteria 7, 9 (startup part), 11 and 13.
+func TestValidConfigurationServesUntilSignal(t *testing.T) {
 	cases := map[string]func(t *testing.T, e *env) (cwd string){
-		"c15 absolute paths": func(t *testing.T, e *env) string { return e.dir },
+		"c2 absolute paths, SIGTERM": func(t *testing.T, e *env) string { return e.dir },
+		"c2 absolute paths, SIGINT":  func(t *testing.T, e *env) string { return e.dir },
 		"c7 relative paths resolved against config dir": func(t *testing.T, e *env) string {
 			e.cfg["root"], e.cfg["authorized_keys"], e.cfg["host_key"] = "root", "authorized_keys", "host_ed25519"
 			return t.TempDir()
@@ -170,11 +175,15 @@ func TestValidConfigurationIsOK(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t)
-			cwd := setup(t, e)
-			code, out, errOut := run(t, cwd, "-config", e.writeConfig(t))
-			if code != 0 || strings.TrimSpace(out) != "configuration OK" {
-				t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+			s := start(t, e, setup(t, e))
+			c, err := e.dial(s.addr, "user", e.keyAuth())
+			must(t, err)
+			c.Close()
+			var sig os.Signal = syscall.SIGTERM
+			if strings.HasSuffix(name, "SIGINT") {
+				sig = os.Interrupt
 			}
+			s.stop(t, sig)
 		})
 	}
 }
@@ -204,6 +213,7 @@ func TestInvalidConfigurationIsAnError(t *testing.T) {
 		{"c5 host_key missing", func(t *testing.T, e *env) { delete(e.cfg, "host_key") }, "host_key"},
 		{"c5 unknown key", func(t *testing.T, e *env) { e.cfg["lisen"] = "127.0.0.1:2022" }, "lisen"},
 		{"c5 listen wrong type", func(t *testing.T, e *env) { e.cfg["listen"] = 2022 }, "listen"},
+		{"c5 listen empty", func(t *testing.T, e *env) { e.cfg["listen"] = "" }, "listen"},
 		{"c8 root does not exist", func(t *testing.T, e *env) { e.cfg["root"] = e.path("nope") }, "root"},
 		{"c8 root is a file", func(t *testing.T, e *env) { e.cfg["root"] = e.path("authorized_keys") }, "root"},
 		{"c10 authorized_keys file missing", func(t *testing.T, e *env) { e.cfg["authorized_keys"] = e.path("nope") }, "authorized_keys"},
