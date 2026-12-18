@@ -52,7 +52,6 @@ type uploadHandle struct {
 	temp, target string
 	fs           browseFS
 	failed       atomic.Bool
-	interrupted  atomic.Bool
 }
 
 func (h *uploadHandle) WriteAt(buf []byte, offset int64) (int, error) {
@@ -65,14 +64,11 @@ func (h *uploadHandle) WriteAt(buf []byte, offset int64) (int, error) {
 }
 
 // The request server calls TransferError before closing an interrupted handle.
-func (h *uploadHandle) TransferError(error) { h.interrupted.Store(true) }
+func (h *uploadHandle) TransferError(error) { h.failed.Store(true) }
 
 func (h *uploadHandle) Close() error {
 	defer h.fs.closeDir(h.dir)
 	err := h.file.Close()
-	if h.interrupted.Load() && !h.failed.Load() {
-		return sftp.ErrSSHFxFailure
-	}
 	if err == nil && !h.failed.Load() {
 		err = publishUpload(h.dir, h.temp, h.target)
 		if err == nil {
