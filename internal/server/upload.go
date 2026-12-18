@@ -18,7 +18,7 @@ func isUploadName(name string) bool {
 
 func (b browseFS) Filewrite(r *sftp.Request) (io.WriterAt, error) {
 	flags := r.Pflags()
-	if !flags.Write || !flags.Creat || flags.Read || flags.Append {
+	if !flags.Write || !flags.Creat || flags.Append {
 		return nil, sftp.ErrSSHFxPermissionDenied
 	}
 	dir, target, err := b.openParent(r.Filepath)
@@ -52,7 +52,7 @@ type uploadHandle struct {
 	temp, target string
 	fs           browseFS
 	failed       atomic.Bool
-	interrupted  bool
+	interrupted  atomic.Bool
 }
 
 func (h *uploadHandle) WriteAt(buf []byte, offset int64) (int, error) {
@@ -65,12 +65,12 @@ func (h *uploadHandle) WriteAt(buf []byte, offset int64) (int, error) {
 }
 
 // The request server calls TransferError before closing an interrupted handle.
-func (h *uploadHandle) TransferError(error) { h.interrupted = true }
+func (h *uploadHandle) TransferError(error) { h.interrupted.Store(true) }
 
 func (h *uploadHandle) Close() error {
 	defer h.fs.closeDir(h.dir)
 	err := h.file.Close()
-	if h.interrupted && !h.failed.Load() {
+	if h.interrupted.Load() && !h.failed.Load() {
 		return sftp.ErrSSHFxFailure
 	}
 	if err == nil && !h.failed.Load() {
@@ -87,4 +87,11 @@ func (h *uploadHandle) Close() error {
 		return sftp.ErrSSHFxPermissionDenied
 	}
 	return browseError(err)
+}
+
+func publishUpload(dir *os.Root, temp, target string) error {
+	if err := dir.Link(temp, target); err != nil {
+		return err
+	}
+	return dir.Remove(temp)
 }
