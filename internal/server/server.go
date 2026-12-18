@@ -22,6 +22,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	defer root.Close()
 
+	if err := sweepUploads(root); err != nil {
+		return fmt.Errorf("clean up root: %w", err)
+	}
+
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		if ctx.Err() != nil {

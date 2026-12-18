@@ -11,14 +11,16 @@ import (
 func TestUploadClose(t *testing.T) {
 	const create = 0x02 | 0x08 | 0x10 // SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC
 	for _, tc := range []struct {
-		name   string
-		offset int64
-		rival  bool
-		want   error
+		name        string
+		offset      int64
+		rival       bool
+		interrupted bool
+		want        error
 	}{
-		{"publish", 0, false, nil},
-		{"failed write", -1, false, sftp.ErrSSHFxFailure},
-		{"target appeared", 0, true, sftp.ErrSSHFxPermissionDenied},
+		{name: "publish"},
+		{name: "failed write", offset: -1, want: sftp.ErrSSHFxFailure},
+		{name: "target appeared", rival: true, want: sftp.ErrSSHFxPermissionDenied},
+		{name: "interrupted", interrupted: true, want: sftp.ErrSSHFxFailure},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, err := os.OpenRoot(t.TempDir())
@@ -38,6 +40,9 @@ func TestUploadClose(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.interrupted {
+				writer.(*uploadHandle).TransferError(io.ErrUnexpectedEOF)
+			}
 			if err := writer.(io.Closer).Close(); err != tc.want {
 				t.Errorf("Close returned %v, want %v", err, tc.want)
 			}
@@ -54,7 +59,7 @@ func TestUploadClose(t *testing.T) {
 			switch {
 			case tc.rival && (err != nil || string(got) != "rival"):
 				t.Errorf("rival file = %q, %v", got, err)
-			case tc.offset < 0 && !os.IsNotExist(err):
+			case !tc.rival && tc.want != nil && !os.IsNotExist(err):
 				t.Errorf("failed upload published %q, error %v", got, err)
 			case tc.want == nil && (err != nil || string(got) != "upload"):
 				t.Errorf("published file = %q, %v", got, err)
