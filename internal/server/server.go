@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/thewhitewizard/tiny-sftp/internal/config"
 	"golang.org/x/crypto/ssh"
@@ -48,14 +51,27 @@ func serve(ctx context.Context, listener net.Listener, cfg *ssh.ServerConfig) er
 		clients.Wait()
 	}()
 
+	var delay time.Duration
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return fmt.Errorf("accept: %w", err)
+			var netErr net.Error
+			if !errors.Is(err, syscall.EMFILE) && !errors.Is(err, syscall.ENFILE) &&
+				!(errors.As(err, &netErr) && netErr.Timeout()) {
+				return fmt.Errorf("accept: %w", err)
+			}
+			delay = min(max(5*time.Millisecond, 2*delay), time.Second)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(delay):
+			}
+			continue
 		}
+		delay = 0
 		clients.Go(func() {
 			defer conn.Close()
 			stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -66,10 +82,14 @@ func serve(ctx context.Context, listener net.Listener, cfg *ssh.ServerConfig) er
 }
 
 func serveConn(conn net.Conn, cfg *ssh.ServerConfig) {
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return
+	}
 	_, channels, requests, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {
 		return
 	}
+	conn.SetDeadline(time.Time{})
 	var global sync.WaitGroup
 	global.Go(func() { ssh.DiscardRequests(requests) })
 	for channel := range channels {

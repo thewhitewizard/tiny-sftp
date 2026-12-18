@@ -6,18 +6,28 @@ import (
 	"crypto/ed25519"
 	"io"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-func TestShutdownClosesUnauthenticatedConnection(t *testing.T) {
-	_, key, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
+type transientListener struct {
+	net.Listener
+	err error
+}
+
+func (l *transientListener) Accept() (net.Conn, error) {
+	if err := l.err; err != nil {
+		l.err = nil
+		return nil, err
 	}
-	hostKey, err := ssh.NewSignerFromKey(key)
+	return l.Listener.Accept()
+}
+
+func TestTransientAcceptErrorAndShutdown(t *testing.T) {
+	hostKey, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +41,7 @@ func TestShutdownClosesUnauthenticatedConnection(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := make(chan error, 1)
-	go func() { stopped <- serve(ctx, listener, cfg) }()
+	go func() { stopped <- serve(ctx, &transientListener{Listener: listener, err: syscall.EMFILE}, cfg) }()
 
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), 5*time.Second)
 	if err != nil {
